@@ -13,10 +13,8 @@ It takes two arguments:
 1. A pointer to the procedure we want to compile.
 2. The target platform -- a combination of the architecture and ABI.
 
-The current platform is accessible via the :c:macro:`UNIT_HOST_PLATFORM` macro.
-
-Currently, UNIT only supports the AMD64 architecture, so let's pass
-:c:macro:`UNIT_HOST_PLATFORM`.
+UNIT supports AMD64 and AArch64. Pass :c:macro:`UNIT_HOST_PLATFORM` to compile
+for the current machine.
 
 .. note::
 

@@ -213,6 +213,7 @@ init_stack_frame(_UNIT_StackFrame *frame,
     frame->next_slot = reserved_slots;
     frame->free_slot_count = 0;
     frame->reserved_slots = reserved_slots;
+    frame->outgoing_size = 0;
 }
 
 UNIT_Size
@@ -258,7 +259,7 @@ UNIT_Size
 _UNIT_StackFrame_ComputeSize(_UNIT_StackFrame *frame)
 {
     assert(frame != NULL);
-    UNIT_Size size = frame->next_slot * 8;
+    UNIT_Size size = frame->next_slot * 8 + frame->outgoing_size;
     assert(size >= 0);
     if (size == 0) {
         return 0;

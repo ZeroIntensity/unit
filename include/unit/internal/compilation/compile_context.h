@@ -108,6 +108,7 @@ typedef struct {
     UNIT_Size free_slots[_UNIT_StackFrame_MAX_FREE_SLOTS];
     UNIT_Size free_slot_count;
     UNIT_Size reserved_slots;
+    UNIT_Size outgoing_size; // Bytes at SP reserved for stack-passed call arguments
 } _UNIT_StackFrame;
 
 UNIT_Size

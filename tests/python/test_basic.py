@@ -615,6 +615,52 @@ class BasicTests(unittest.TestCase):
 
         self.compile_and_run(proc, 42)
 
+    def test_load_argument_after_call(self):
+        proc = self.make_procedure()
+        proc.load_argument(1)
+        proc.call_name("abs", 1)
+        proc.pop()
+        proc.load_argument(0)
+        proc.return_value()
+
+        self.compile_and_run(proc, 37, 37, -5)
+
+    @unittest.skipUnless(
+        unit.Platform.host().architecture == "aarch64",
+        "requires AArch64 stack arguments",
+    )
+    def test_aarch64_stack_arguments_and_locals(self):
+        count = 80
+        child = unit.Procedure(
+            "stack_argument_sum", inlining="never", optimize_translation=False
+        )
+        for argument in range(count):
+            child.load_argument(argument)
+        for _ in range(count - 1):
+            child.add()
+        child.return_value()
+
+        proc = self.make_procedure()
+        proc.load_argument(0)
+        proc.store_local(0)
+        proc.address_of(0)
+        proc.store_local(1)
+        proc.load_local(0)
+        for argument in range(1, count + 1):
+            proc.load_int64(argument)
+        proc.call_procedure(child, count)
+        proc.add()
+        # A later, smaller call must not shrink the shared outgoing argument area.
+        proc.load_int64(-17)
+        proc.call_name("abs", 1)
+        proc.pop()
+        proc.load_local(1)
+        proc.read_bytes(8)
+        proc.add()
+        proc.return_value()
+
+        self.compile_and_run(proc, 2000 + sum(range(1, count + 1)), 1000)
+
     def test_load_int64_rejects_string(self):
         proc = self.make_procedure()
         with self.assertRaises(TypeError):
@@ -766,15 +812,53 @@ class BasicTests(unittest.TestCase):
         self.compile_and_run(proc, 2, 1)
         self.compile_and_run(proc, 1024, 10)
 
-    # TODO: Remove when we support ARM
-    def test_aarch64_fails(self):
+    def test_mixed_external_and_procedure_calls(self):
+        child = unit.Procedure("mixed_call_child", inlining="never")
+        child.load_int64(37)
+        child.return_value()
+
         proc = self.make_procedure()
+        proc.load_string("hello")
+        proc.call_name("strlen", 1)
+        proc.call_procedure(child, 0)
+        proc.add()
+        proc.return_value()
+        self.compile_and_run(proc, 42)
+
+    def test_recursive_procedure(self):
+        proc = self.make_procedure()
+        base = proc.create_jump_label("base")
+        proc.load_argument(0)
+        proc.load_int64(1)
+        proc.compare_less_equal()
+        proc.jump_if_true(base)
+
+        proc.load_argument(0)
+        proc.copy(0)
+        proc.load_int64(1)
+        proc.subtract()
+        proc.call_procedure(proc, 1)
+        proc.multiply()
+        proc.return_value()
+
+        proc.use_label(base)
+        proc.load_int64(1)
+        proc.return_value()
+        self.compile_and_run(proc, 120, 5)
+
+    def test_aarch64_compiles(self):
+        proc = self.make_procedure()
+        proc.load_int64(42)
+        proc.return_value()
         for abi in ("systemv", "apple", "win64"):
             with self.subTest(abi=abi):
-                with self.assertRaises(unit.UnsupportedPlatform):
-                    proc.compile(
-                        platform=unit.Platform(architecture="aarch64", abi=abi)
-                    )
+                platform = unit.Platform(architecture="aarch64", abi=abi)
+                compiled = proc.compile(platform=platform)
+                if platform == unit.Platform.host():
+                    self.assertEqual(compiled.jit()(), 42)
+                else:
+                    with self.assertRaises(unit.UnsupportedPlatform):
+                        compiled.jit()
 
     def test_mach_o_fails(self):
         proc = self.make_procedure()

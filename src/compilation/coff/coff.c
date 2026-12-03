@@ -106,6 +106,7 @@ typedef struct {
     _UNIT_Vector sections; // COFF_Section*
     _UNIT_Vector strings;
     _UNIT_Vector symbols;
+    uint16_t machine;
 } COFF_Object;
 
 static UNIT_Status
@@ -321,6 +322,7 @@ build_relocations(COFF_Object *coff_object,
     assert(context != NULL);
 
     UNIT_Size size = _UNIT_Vector_SIZE(&compile_context->symbol_table.relocations);
+    int8_t aarch64 = UNIT_Platform_GET_ARCH(compile_context->target) == UNIT_ARCH_AARCH64;
     for (UNIT_Size index = 0; index < size; ++index) {
         _UNIT_Relocation *relocation = _UNIT_Vector_GET(&compile_context->symbol_table.relocations,
                                                         index);
@@ -331,6 +333,7 @@ build_relocations(COFF_Object *coff_object,
         }
 
         if (UNIT_FAILED(_UNIT_Vector_Append(&text_section->relocations, coff_relocation))) {
+            _UNIT_Dealloc(context, coff_relocation);
             return _UNIT_FAIL;
         }
 
@@ -340,7 +343,6 @@ build_relocations(COFF_Object *coff_object,
             int16_t section_number =
                 symbol->is_defined ? (_UNIT_Vector_SIZE(&coff_object->sections)) :
                 COFF_SYM_UNDEFINED;
-            assert(!symbol->is_defined || (symbol->text_offset != 0));
             assert(symbol->is_defined || (symbol->text_offset == 0));
             UNIT_Size symbol_table_index = find_or_add_symbol(coff_object,
                                                               symbol->name,
@@ -359,10 +361,50 @@ build_relocations(COFF_Object *coff_object,
             assert(rdata_symbol_index != -1);
             coff_relocation->symbol_table_index = rdata_symbol_index;
             coff_relocation->addend = relocation->symbol_index;
+            if (aarch64) {
+                // COFF's ADRP addend is a signed 21-bit byte offset. A symbol
+                // at the data's exact position also handles larger offsets.
+                char name[64];
+                snprintf(name,
+                         sizeof(name),
+                         ".Lunit_string_%lld",
+                         (long long)relocation->symbol_index);
+                const COFF_Symbol *rdata = _UNIT_Vector_GET(&coff_object->symbols,
+                                                            rdata_symbol_index);
+                UNIT_Size symbol = find_or_add_symbol(coff_object,
+                                                      name,
+                                                      relocation->symbol_index,
+                                                      rdata->section_number,
+                                                      COFF_SYM_CLASS_STATIC);
+                if (symbol == -1) {
+                    return _UNIT_FAIL;
+                }
+
+                coff_relocation->symbol_table_index = symbol;
+                coff_relocation->addend = 0;
+            }
         }
 
         coff_relocation->offset = relocation->offset;
         coff_relocation->type = COFF_REL_AMD64_REL32;
+        if (aarch64) {
+            coff_relocation->type = relocation->type == _UNIT_RELOCATION_CALL
+                                    ? COFF_REL_AARCH64_BRANCH26 : COFF_REL_AARCH64_PAGEBASE_REL21;
+            if (relocation->type == _UNIT_RELOCATION_DATA) {
+                COFF_Relocation *low = _UNIT_Alloc(context, sizeof(*low));
+                if (low == NULL) {
+                    return _UNIT_FAIL;
+                }
+
+                *low = *coff_relocation;
+                low->offset += 4;
+                low->type = COFF_REL_AARCH64_PAGEOFFSET_12A;
+                if (UNIT_FAILED(_UNIT_Vector_Append(&text_section->relocations, low))) {
+                    _UNIT_Dealloc(context, low);
+                    return _UNIT_FAIL;
+                }
+            }
+        }
     }
 
     return _UNIT_OK;
@@ -434,6 +476,9 @@ build_coff_object(COFF_Object *coff_object, const _UNIT_CompileContext *compile_
         return _UNIT_FAIL;
     }
 
+    coff_object->machine = UNIT_Platform_GET_ARCH(compile_context->target) == UNIT_ARCH_AARCH64
+                           ? COFF_MACHINE_AARCH64 : COFF_MACHINE_AMD64;
+
     if (UNIT_FAILED(build_rdata_section(coff_object, compile_context))) {
         goto error;
     }
@@ -456,7 +501,7 @@ write_coff_header(COFF_Object *coff_object, UNIT_Context *context, FILE *file)
     assert(file != NULL);
     assert(context != NULL);
 
-    WRITE_U16(COFF_MACHINE_AMD64);
+    WRITE_U16(coff_object->machine);
     uint16_t num_sections = _UNIT_Vector_SIZE(&coff_object->sections);
     WRITE_U16(num_sections);
     WRITE_U32(0); // Timestamp; left zero to keep things deterministic
@@ -510,14 +555,16 @@ write_section_header(UNIT_Context *context,
 }
 
 static UNIT_Status
-write_section_data(UNIT_Context *context, COFF_Section *section, FILE *file)
+write_section_data(UNIT_Context *context, COFF_Section *section, FILE *file, uint16_t machine)
 {
     assert(context != NULL);
     assert(section != NULL);
     assert(file != NULL);
 
     UNIT_Size count = _UNIT_Vector_SIZE(&section->relocations);
-    if (count == 0) {
+    // ARM64 data references use symbols at their exact offsets, so all its
+    // relocation addends are zero and the instruction bytes are already ready.
+    if (count == 0 || machine == COFF_MACHINE_AARCH64) {
         return _UNIT_File_WriteBytes(context, file, section->data->data, section->data->size);
     }
 
@@ -584,7 +631,7 @@ write_coff_sections(COFF_Object *object, UNIT_Context *context, FILE *file)
     for (UNIT_Size index = 0; index < size; ++index) {
         COFF_Section *section = _UNIT_Vector_GET(&object->sections, index);
         assert(section != NULL);
-        if (UNIT_FAILED(write_section_data(context, section, file))) {
+        if (UNIT_FAILED(write_section_data(context, section, file, object->machine))) {
             return _UNIT_FAIL;
         }
 

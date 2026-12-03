@@ -74,6 +74,7 @@ typedef struct {
     _UNIT_Vector symbols;
     uint32_t first_global_symbol;
     uint16_t section_string_table_index;
+    uint16_t machine;
 } ELF_Object;
 
 static UNIT_Status
@@ -323,6 +324,7 @@ build_relocations(ELF_Object *elf_object,
     assert(context != NULL);
 
     UNIT_Size size = _UNIT_Vector_SIZE(&compile_context->symbol_table.relocations);
+    int8_t aarch64 = UNIT_Platform_GET_ARCH(compile_context->target) == UNIT_ARCH_AARCH64;
     for (UNIT_Size index = 0; index < size; ++index) {
         _UNIT_Relocation *relocation = _UNIT_Vector_GET(&compile_context->symbol_table.relocations,
                                                         index);
@@ -333,6 +335,7 @@ build_relocations(ELF_Object *elf_object,
         }
 
         if (UNIT_FAILED(_UNIT_Vector_Append(&text_section->relocations, elf_relocation))) {
+            _UNIT_Dealloc(context, elf_relocation);
             return _UNIT_FAIL;
         }
 
@@ -357,8 +360,9 @@ build_relocations(ELF_Object *elf_object,
             }
 
             elf_relocation->symbol_table_index = symbol_table_index;
-            elf_relocation->type = ELF_RELOCATION_AMD64_PLT32;
-            elf_relocation->addend = -4;
+            elf_relocation->type =
+                aarch64 ? ELF_RELOCATION_AARCH64_CALL26 : ELF_RELOCATION_AMD64_PLT32;
+            elf_relocation->addend = aarch64 ? 0 : -4;
         } else {
             assert(relocation->type == _UNIT_RELOCATION_DATA);
             UNIT_Size rodata_symbol_index = find_symbol(elf_object,
@@ -366,8 +370,23 @@ build_relocations(ELF_Object *elf_object,
                                                         ELF_SYMBOL_BINDING_LOCAL);
             assert(rodata_symbol_index != -1);
             elf_relocation->symbol_table_index = rodata_symbol_index;
-            elf_relocation->type = ELF_RELOCATION_AMD64_PC32;
-            elf_relocation->addend = relocation->symbol_index - 4;
+            elf_relocation->type = aarch64 ? ELF_RELOCATION_AARCH64_ADR_PREL_PG_HI21
+                                           : ELF_RELOCATION_AMD64_PC32;
+            elf_relocation->addend = relocation->symbol_index - (aarch64 ? 0 : 4);
+            if (aarch64) {
+                ELF_Relocation *low = _UNIT_Alloc(context, sizeof(*low));
+                if (low == NULL) {
+                    return _UNIT_FAIL;
+                }
+
+                *low = *elf_relocation;
+                low->offset += 4;
+                low->type = ELF_RELOCATION_AARCH64_ADD_ABS_LO12_NC;
+                if (UNIT_FAILED(_UNIT_Vector_Append(&text_section->relocations, low))) {
+                    _UNIT_Dealloc(context, low);
+                    return _UNIT_FAIL;
+                }
+            }
         }
     }
 
@@ -385,7 +404,7 @@ build_relocations(ELF_Object *elf_object,
         return _UNIT_FAIL;
     }
 
-    relocation_section->size = size * ELF_RELOCATION_SIZE;
+    relocation_section->size = _UNIT_Vector_SIZE(&text_section->relocations) * ELF_RELOCATION_SIZE;
     relocation_section->info = text_section_index;
     relocation_section->entry_size = ELF_RELOCATION_SIZE;
     return _UNIT_OK;
@@ -537,6 +556,9 @@ build_elf_object(ELF_Object *elf_object, const _UNIT_CompileContext *compile_con
         return _UNIT_FAIL;
     }
 
+    elf_object->machine = UNIT_Platform_GET_ARCH(compile_context->target) == UNIT_ARCH_AARCH64
+                          ? ELF_MACHINE_AARCH64 : ELF_MACHINE_AMD64;
+
     if (UNIT_FAILED(build_rodata_section(elf_object, compile_context))) {
         goto error;
     }
@@ -599,7 +621,7 @@ write_elf_header(ELF_Object *elf_object, UNIT_Context *context, FILE *file)
     }
 
     WRITE_U16(ELF_TYPE_RELOCATABLE);
-    WRITE_U16(ELF_MACHINE_AMD64);
+    WRITE_U16(elf_object->machine);
     WRITE_U32(ELF_VERSION_CURRENT);
     WRITE_U64(0); // Entry point
     WRITE_U64(0); // Program header offset

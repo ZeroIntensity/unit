@@ -121,9 +121,8 @@ Now we compile the procedure and write it to an object file:
 
 :c:macro:`UNIT_HOST_PLATFORM` auto-detects your machine's architecture and
 ABI, and :c:macro:`UNIT_HOST_FORMAT` auto-detects your system's executable format.
-It's worth noting that UNIT will only work on x86-64 on ELF or COFF right now;
-support for more architectures (notably AArch64) and other executable formats
-(notably Mach-O) will be added later.
+UNIT supports x86-64 and AArch64 with ELF or COFF object files. Mach-O output
+will be added later; on macOS, compiled procedures can be executed through the JIT.
 
 In the above code, :c:func:`UNIT_Compile` translates the stack IR to register IR, runs
 register allocation and optimization, and encodes the result as machine code.

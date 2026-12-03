@@ -66,6 +66,7 @@ compile_procedure(const UNIT_Procedure *procedure,
 
     compiled_procedure->name = procedure->name;
     compiled_procedure->context = context;
+    compiled_procedure->platform = platform;
 
     if (UNIT_FAILED(_UNIT_Translate(&compiled_procedure->_translation,
                                     procedure))) {
@@ -90,7 +91,8 @@ compile_procedure(const UNIT_Procedure *procedure,
         return NULL;
     }
 
-    int8_t num_registers = UNIT_Platform_GET_ABI(platform) == UNIT_ABI_WIN64 ? 6 : 8;
+    int8_t num_registers = UNIT_Platform_GET_ARCH(platform) == UNIT_ARCH_AMD64
+                           && UNIT_Platform_GET_ABI(platform) == UNIT_ABI_WIN64 ? 6 : 8;
     if ((!(procedure->flags & UNIT_FLAG_NO_OPTIMIZE_TRANSLATION)
          && UNIT_FAILED(_UNIT_Translation_SinkConstants(&compiled_procedure->_translation)))
         || UNIT_FAILED(_UNIT_Translation_AllocateRegisters(&compiled_procedure->_translation,
@@ -127,12 +129,13 @@ compile_procedure(const UNIT_Procedure *procedure,
                                          &compiled_procedure->_compile_context);
             break;
         }
+        case UNIT_ARCH_AARCH64: {
+            result = _UNIT_AArch64_Compile(&compiled_procedure->_translation,
+                                           &compiled_procedure->_compile_context);
+            break;
+        }
         default: {
-            assert(UNIT_Platform_GET_ARCH(platform) == UNIT_ARCH_AARCH64);
-            _UNIT_SetError(context,
-                           UNIT_ERROR_UNSUPPORTED_PLATFORM,
-                           "AArch64 is not supported yet");
-            goto error;
+            _UNIT_Unreachable();
         }
     }
 
@@ -443,6 +446,7 @@ UNIT_Compile(const UNIT_Procedure *procedure,
     assert(context != NULL);
 
     _UNIT_Vector compiled;
+    UNIT_CompiledProcedure *parent = NULL;
 
     if (UNIT_FAILED(_UNIT_Vector_Init(&compiled,
                                       procedure->context,
@@ -470,21 +474,20 @@ UNIT_Compile(const UNIT_Procedure *procedure,
 
     assert(_UNIT_Vector_SIZE(&compiled) > 0);
 
-    UNIT_CompiledProcedure *parent = _UNIT_Vector_STEAL(&compiled, 0);
+    parent = _UNIT_Vector_STEAL(&compiled, 0);
     assert(parent != NULL);
 
-    _UNIT_Symbol *root_symbol = _UNIT_Symbol_New(context, procedure->name);
-    if (root_symbol == NULL) {
+    UNIT_Size root_symbol_index = find_or_add_symbol(context,
+                                                     &parent->_compile_context.symbol_table,
+                                                     procedure->name);
+    if (root_symbol_index == -1) {
         goto error;
     }
 
+    _UNIT_Symbol *root_symbol = _UNIT_Vector_GET(&parent->_compile_context.symbol_table.symbols,
+                                                 root_symbol_index);
     root_symbol->is_defined = 1;
     root_symbol->text_offset = 0;
-    if (UNIT_FAILED(_UNIT_Vector_Append(
-                        &parent->_compile_context.symbol_table.symbols,
-                        root_symbol))) {
-        goto error;
-    }
 
     if (_UNIT_Vector_SIZE(&compiled) > 1) {
         if (UNIT_FAILED(merge_compiled(context, &compiled, parent))) {
@@ -496,6 +499,10 @@ UNIT_Compile(const UNIT_Procedure *procedure,
     _UNIT_Set_Clear(&visited);
     return parent;
 error:
+    if (parent != NULL) {
+        UNIT_CompiledProcedure_Free(parent);
+    }
+
     _UNIT_Set_Clear(&visited);
     _UNIT_Vector_Clear(&compiled);
     return NULL;

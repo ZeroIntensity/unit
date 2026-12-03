@@ -375,6 +375,8 @@ _UNIT_RegisterAllocator_AnalyzeLiveness(_UNIT_RegisterAllocator *allocator,
                                         const _UNIT_Translation *translation)
 {
     clear_liveness(allocator);
+    allocator->max_call_arguments = 0;
+    allocator->used_arguments = 0;
     UNIT_Size count = _UNIT_Vector_SIZE(&translation->blocks);
     if (count == 0) {
         return _UNIT_OK;
@@ -402,6 +404,7 @@ _UNIT_RegisterAllocator_AnalyzeLiveness(_UNIT_RegisterAllocator *allocator,
         }
     }
 
+    int8_t collect_arguments = 1;
     int8_t changed;
     do {
         changed = 0;
@@ -420,6 +423,20 @@ _UNIT_RegisterAllocator_AnalyzeLiveness(_UNIT_RegisterAllocator *allocator,
             info->boundaries[info->instruction_count] = live;
             for (UNIT_Size i = info->instruction_count; i > 0; --i) {
                 _UNIT_MachineOperation *op = _UNIT_Vector_GET(&block->instructions, i - 1);
+                if (collect_arguments) {
+                    if (op->instruction == _UNIT_I_CALL_SYMBOL) {
+                        UNIT_Size arguments = _UNIT_Vector_SIZE(op->argument_2->call_args);
+                        if (arguments > allocator->max_call_arguments) {
+                            allocator->max_call_arguments = arguments;
+                        }
+                    } else if (op->instruction == _UNIT_I_LOAD_ARGUMENT) {
+                        UNIT_Size argument = op->argument_1->value;
+                        if (argument >= 0 && argument < 64) {
+                            allocator->used_arguments |= UINT64_C(1) << argument;
+                        }
+                    }
+                }
+
                 const _UNIT_MachineItem *destination =
                     _UNIT_MachineDestination_GetPointerNullable(op->destination);
                 if (_UNIT_MachineDestination_IsInput(op->destination)) {
@@ -436,6 +453,8 @@ _UNIT_RegisterAllocator_AnalyzeLiveness(_UNIT_RegisterAllocator *allocator,
                 changed = 1;
             }
         }
+
+        collect_arguments = 0;
     } while (changed);
 
     return _UNIT_OK;

@@ -15,6 +15,10 @@ UNIT_Status
 _UNIT_AMD64_Compile(_UNIT_Translation *translation,
                     _UNIT_CompileContext *context);
 
+UNIT_Status
+_UNIT_AArch64_Compile(_UNIT_Translation *translation,
+                      _UNIT_CompileContext *context);
+
 #ifdef __cplusplus
 }
 #endif

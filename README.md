@@ -10,7 +10,7 @@ code from a stack-based IR.
 
 Currently, it supports:
 
-- Compiling to x86-64.
+- Compiling to x86-64 and AArch64.
 - Writing ELF and COFF object files.
 - Some very simple optimization passes.
 
@@ -133,7 +133,7 @@ print(add(3, 4))  # 7
 
 UNIT is missing support for the following features:
 
-- Compiling to AArch64 and Mach-O files.
+- Writing Mach-O object files.
 - Floating point operations.
 
 These will be added in the future.

@@ -5,7 +5,7 @@ project(unit C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-file(GLOB_RECURSE SRC_FILES "${CMAKE_SOURCE_DIR}/src/*.c")
+file(GLOB_RECURSE SRC_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.c")
 
 add_library(${PROJECT_NAME} ${SRC_FILES})
 
@@ -48,7 +48,7 @@ if(UNIT_BUILD_TESTS)
     enable_testing()
 
     set(TEST_TARGETS "")
-    file(GLOB TEST_SOURCES "${CMAKE_SOURCE_DIR}/tests/test_*.c")
+    file(GLOB TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tests/test_*.c")
     foreach(TEST_SOURCE ${TEST_SOURCES})
         get_filename_component(TEST_NAME ${TEST_SOURCE} NAME_WE)
         add_executable(${TEST_NAME} ${TEST_SOURCE})

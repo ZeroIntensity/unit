@@ -24,6 +24,9 @@ typedef struct {
     UNIT_Size *spills;
     _UNIT_RegisterBlockLiveness *liveness_blocks;
     UNIT_Size num_liveness_blocks;
+    UNIT_Size max_call_arguments;
+    // LOAD_ARGUMENT indices below 64; higher arguments are passed on the stack.
+    uint64_t used_arguments;
 } _UNIT_RegisterAllocator;
 
 void
@@ -32,13 +35,10 @@ _UNIT_RegisterAllocator_Init(_UNIT_RegisterAllocator *allocator, UNIT_Context *c
 void
 _UNIT_RegisterAllocator_Clear(_UNIT_RegisterAllocator *allocator);
 
-// Analyze the final physical-register IR after PHI lowering and optimization.
 UNIT_Status
 _UNIT_RegisterAllocator_AnalyzeLiveness(_UNIT_RegisterAllocator *allocator,
                                         const _UNIT_Translation *translation);
 
-// Index i describes the boundary before instruction i; instruction_count is
-// the boundary at block exit. Register indices are allocator register numbers.
 int8_t
 _UNIT_RegisterAllocator_IsLive(const _UNIT_RegisterAllocator *allocator,
                                const _UNIT_BasicBlock *block,

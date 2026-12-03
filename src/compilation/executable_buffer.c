@@ -7,6 +7,11 @@
 #include <unit/internal/errors.h>
 #include <unit/internal/compilation/executable_buffer.h>
 
+#include "aarch64/aarch64_local.h"
+
+#define AMD64_JMP_INDIRECT_OPCODE UINT8_C(0xff)
+#define AMD64_JMP_RIP_RELATIVE_MODRM UINT8_C(0x25)
+
 UNIT_Status
 UNIT_SymbolMap_Init(UNIT_SymbolMap *symbol_map,
                     UNIT_Context *context)
@@ -187,9 +192,10 @@ init_executable_buffer(const UNIT_CompiledProcedure *compiled,
     UNIT_Size size =
         _UNIT_Vector_SIZE(&compile_context->symbol_table.relocations);
 
-    // Each external AMD64 call gets a nearby jump through a full 64-bit address.
-    // DLLs and registered symbols need not be within the CALL rel32 range.
-    const UNIT_Size trampoline_size = 14;
+    // External calls use nearby trampolines holding the full target address.
+    int8_t aarch64 = UNIT_Platform_GET_ARCH(compiled->platform) == UNIT_ARCH_AARCH64;
+    const UNIT_Size trampoline_size = aarch64 ? AArch64_TrampolineSize() : 6 + sizeof(uint64_t);
+    const UNIT_Size relative_limit = aarch64 ? AArch64_JITLimit() : INT32_MAX;
     UNIT_Size num_trampolines = 0;
     for (UNIT_Size index = 0; index < size; ++index) {
         const _UNIT_Relocation *relocation =
@@ -204,8 +210,8 @@ init_executable_buffer(const UNIT_CompiledProcedure *compiled,
         }
     }
 
-    if (code_size > INT32_MAX
-        || num_trampolines > (INT32_MAX - code_size) / trampoline_size) {
+    if (code_size > relative_limit
+        || num_trampolines > (relative_limit - code_size) / trampoline_size) {
         goto too_large;
     }
 
@@ -224,7 +230,7 @@ init_executable_buffer(const UNIT_CompiledProcedure *compiled,
         executable_size = ((executable_size + page_size - 1) / page_size) * page_size;
     }
 
-    if (executable_size > INT32_MAX || rodata_size > INT32_MAX - executable_size) {
+    if (executable_size > relative_limit || rodata_size > relative_limit - executable_size) {
         goto too_large;
     }
 
@@ -274,27 +280,37 @@ init_executable_buffer(const UNIT_CompiledProcedure *compiled,
                     return _UNIT_FAIL;
                 }
 
-                // jmp qword ptr [rip + 0]; .quad target
-                // Preserve all argument registers and the caller's return address.
-                static const uint8_t jump[] = {0xff, 0x25, 0, 0, 0, 0};
-                uint64_t address = (uintptr_t)target;
-                memcpy(trampoline, jump, sizeof(jump));
-                memcpy(trampoline + sizeof(jump), &address, sizeof(address));
+                if (aarch64) {
+                    AArch64_WriteTrampoline(trampoline, target);
+                } else {
+                    // JMP qword ptr [RIP + 0]; .quad target
+                    uint64_t address = (uintptr_t)target;
+                    static const uint8_t jump[] = {AMD64_JMP_INDIRECT_OPCODE,
+                                                   AMD64_JMP_RIP_RELATIVE_MODRM, 0, 0, 0, 0};
+                    memcpy(trampoline, jump, sizeof(jump));
+                    memcpy(trampoline + sizeof(jump), &address, sizeof(address));
+                }
+
                 target = trampoline;
                 trampoline += trampoline_size;
             }
 
             char *patch_address = (char *)code + relocation->offset;
-            int32_t displacement = (int32_t)((char *)target -
-                                             (patch_address + 4));
-            memcpy(patch_address, &displacement, 4);
-
+            if (aarch64) {
+                AArch64_PatchCall(patch_address, target);
+            } else {
+                int32_t displacement = (int32_t)((char *)target - (patch_address + 4));
+                memcpy(patch_address, &displacement, 4);
+            }
         } else if (relocation->type == _UNIT_RELOCATION_DATA) {
             char *patch_address = (char *)code + relocation->offset;
             char *data_address = (char *)rodata + relocation->symbol_index;
-            int32_t displacement = (int32_t)(data_address -
-                                             (patch_address + 4));
-            memcpy(patch_address, &displacement, 4);
+            if (aarch64) {
+                AArch64_PatchDataAddress(patch_address, data_address);
+            } else {
+                int32_t displacement = (int32_t)(data_address - (patch_address + 4));
+                memcpy(patch_address, &displacement, 4);
+            }
         }
     }
 
@@ -318,6 +334,10 @@ init_executable_buffer(const UNIT_CompiledProcedure *compiled,
 
 #endif
 
+#if !defined(_WIN32) && (defined(__GNUC__) || defined(__clang__))
+    __builtin___clear_cache((char *)code, (char *)code + executable_size);
+#endif
+
     buffer->code = code;
     buffer->rodata = rodata;
     buffer->code_size = executable_size;
@@ -327,7 +347,7 @@ init_executable_buffer(const UNIT_CompiledProcedure *compiled,
 too_large:
     _UNIT_SetError(compiled->context,
                    UNIT_ERROR_INVALID_USAGE,
-                   "JIT buffer exceeds the AMD64 relative addressing range");
+                   "JIT buffer exceeds the target's relative addressing range");
     return _UNIT_FAIL;
 }
 
@@ -336,6 +356,13 @@ UNIT_CompiledProcedure_JIT(const UNIT_CompiledProcedure *compiled_procedure,
                            const UNIT_SymbolMap *symbol_map)
 {
     assert(compiled_procedure != NULL);
+    if (compiled_procedure->platform != UNIT_HOST_PLATFORM) {
+        _UNIT_SetError(compiled_procedure->context,
+                       UNIT_ERROR_UNSUPPORTED_PLATFORM,
+                       "JIT execution requires the host architecture and ABI");
+        return NULL;
+    }
+
     UNIT_ExecutableBuffer *buffer = _UNIT_Alloc(compiled_procedure->context,
                                                 sizeof(UNIT_ExecutableBuffer));
     if (buffer == NULL) {

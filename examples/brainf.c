@@ -199,7 +199,7 @@ codegen_loop_start(UNIT_Procedure *procedure)
 static int8_t
 codegen_body(UNIT_Procedure *procedure, FILE *file, int8_t in_loop)
 {
-    char ch;
+    int ch;
     while ((ch = fgetc(file)) != EOF) {
         switch (ch) {
             #define CODEGEN(name)                               \

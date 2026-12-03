@@ -21,26 +21,27 @@ Platform
 
    .. c:enumerator:: UNIT_ARCH_AMD64
 
-      x86-64 (AMD64). This is the only architecture currently implemented.
+      The AMD64 architecture (aka x86-64, x64, Intel 64).
 
    .. c:enumerator:: UNIT_ARCH_AARCH64
 
-      ARM64 (AArch64). Not yet implemented.
+      The AArch64 architecture (aka ARM64).
 
 
 .. c:enum:: UNIT_ABI
 
    .. c:enumerator:: UNIT_ABI_SYSTEMV
 
-      System V AMD64 ABI. Used on Linux, FreeBSD, and other Unix-like systems.
+      System V AMD64 ABI or AAPCS64 for AArch64. Used on Linux, FreeBSD, and
+      other Unix-like systems.
 
    .. c:enumerator:: UNIT_ABI_WIN64
 
-      Windows x64 calling convention. Not yet implemented.
+      Windows x64 or ARM64 calling convention.
 
    .. c:enumerator:: UNIT_ABI_APPLE
 
-      Apple ARM64 ABI. Not yet implemented.
+      Apple ARM64 ABI for calls with a fixed number of integer arguments.
 
 
 .. c:macro:: UNIT_HOST_PLATFORM
@@ -183,6 +184,9 @@ JIT Compilation
 
    JIT compile a procedure into executable memory. Returns an opaque buffer
    containing the compiled function.
+
+   The compiled architecture and ABI must match :c:macro:`UNIT_HOST_PLATFORM`;
+   cross-compiled procedures can be written to object files instead.
 
    Symbols referenced by :c:enumerator:`UNIT_OP_CALL_NAME` are resolved
    first from *symbol_map* (if provided), then via ``dlsym``.

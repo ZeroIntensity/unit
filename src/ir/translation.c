@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <string.h>
 
 #include <unit/internal/allocation.h>
 #include <unit/internal/utils.h>
@@ -1109,6 +1110,7 @@ translate_block(Builder *builder, BlockState *state)
             case UNIT_OP_CALL_NAME:
             case UNIT_OP_CALL_PROCEDURE: {
                 const char *symbol_name;
+                UNIT_Size symbol_index = op->argument;
                 if (op->instruction == UNIT_OP_CALL_NAME) {
                     if (!_UNIT_Vector_INDEX_IS_VALID(&procedure->_symbols, op->argument)) {
                         return invalid(builder, "invalid call symbol");
@@ -1123,9 +1125,22 @@ translate_block(Builder *builder, BlockState *state)
                     UNIT_Procedure *callee = _UNIT_Vector_GET(&procedure->_subprocedures,
                                                               op->argument);
                     symbol_name = callee->name;
+                    // Subprocedure indices differ from symbol indices when the
+                    // caller also references external functions.
+                    for (symbol_index = 0; symbol_index < _UNIT_Vector_SIZE(&procedure->_symbols);
+                         ++symbol_index) {
+                        if (strcmp(_UNIT_Vector_GET(&procedure->_symbols, symbol_index),
+                                   symbol_name) == 0) {
+                            break;
+                        }
+                    }
+
+                    if (symbol_index == _UNIT_Vector_SIZE(&procedure->_symbols)) {
+                        return invalid(builder, "missing subprocedure symbol");
+                    }
                 }
 
-                ITEM(symbol, _UNIT_TYPE_CONSTANT, op->argument, symbol_name);
+                ITEM(symbol, _UNIT_TYPE_CONSTANT, symbol_index, symbol_name);
                 POP(arguments);
                 if (arguments->type != _UNIT_TYPE_CALL_ARGS) {
                     return invalid(builder, "call requires prepared arguments");
